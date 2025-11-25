@@ -1,5 +1,7 @@
 #!/bin/bash
 
+set -e
+
 export TARGET=i686-elf
 omggcc=$TARGET-gcc
 omgas=$TARGET-as

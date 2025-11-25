@@ -52,10 +52,61 @@ size_t strlen(const char *str) {
 #define VGA_HEIGHT 25
 #define VGA_MEMORY 0xB8000
 
+#define VGA_CURSOR_INDEX_PORT 0x3D4
+#define VGA_CURSOR_DATA_PORT 0x3D5
+
+#define VGA_CURSOR_HIGH_REG 0x0E
+#define VGA_CURSOR_LOW_REG 0x0F
+
+void terminal_setcursor(size_t position) {
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)(VGA_CURSOR_HIGH_REG)),
+                     "Nd"((uint16_t)VGA_CURSOR_INDEX_PORT));
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)(position >> 8)),
+                     "Nd"((uint16_t)VGA_CURSOR_DATA_PORT));
+
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)(VGA_CURSOR_LOW_REG)),
+                     "Nd"((uint16_t)VGA_CURSOR_INDEX_PORT));
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)(position & 0xFF)),
+                     "Nd"((uint16_t)VGA_CURSOR_DATA_PORT));
+}
+
+void terminal_hidecursor(void) {
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x0A), "Nd"((uint16_t)VGA_CURSOR_INDEX_PORT));
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x20), "Nd"((uint16_t)VGA_CURSOR_DATA_PORT));
+}
+
+void terminal_showcursor(void) {
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x0A), "Nd"((uint16_t)VGA_CURSOR_INDEX_PORT));
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x00), "Nd"((uint16_t)VGA_CURSOR_DATA_PORT));
+
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x0B), "Nd"((uint16_t)VGA_CURSOR_INDEX_PORT));
+  __asm__ volatile("outb %b0, %w1"
+                   :
+                   : "a"((uint8_t)0x1F), "Nd"((uint16_t)VGA_CURSOR_DATA_PORT));
+}
 size_t terminal_row;
 size_t terminal_column;
 uint8_t terminal_color;
 uint16_t *terminal_buffer = (uint16_t *)VGA_MEMORY;
+size_t cursor_pos = 0;
 
 void terminal_initialize(void) {
   terminal_row = 0;
@@ -75,30 +126,63 @@ void terminal_setcolor(uint8_t color) { terminal_color = color; }
 void terminal_putentryat(char c, uint8_t color, size_t x, size_t y) {
   const size_t index = y * VGA_WIDTH + x;
   terminal_buffer[index] = vga_entry(c, color);
+  cursor_pos = index + 1;
+}
+
+#define CHAR_NEWLINE '\n'
+
+void terminal_shift_up() {
+  for (size_t row = 1; row < VGA_HEIGHT; row++) {
+    for (size_t col = 0; col < VGA_WIDTH; col++) {
+      size_t pos_from = row * VGA_WIDTH + col;
+      size_t pos_to = (row - 1) * VGA_WIDTH + col;
+      terminal_buffer[pos_to] = terminal_buffer[pos_from];
+    }
+  }
+  for (size_t col = 0; col < VGA_WIDTH; col++) {
+    size_t pos = (VGA_HEIGHT - 1) * VGA_WIDTH + col;
+    terminal_buffer[pos] = vga_entry(' ', terminal_color);
+  }
 }
 
 void terminal_putchar(char c) {
-  terminal_putentryat(c, terminal_color, terminal_column, terminal_row);
-  if (++terminal_column == VGA_WIDTH) {
+  if (c != CHAR_NEWLINE) {
+    terminal_putentryat(c, terminal_color, terminal_column, terminal_row);
+    terminal_column++;
+  } else {
     terminal_column = 0;
-    if (++terminal_row == VGA_HEIGHT)
-      terminal_row = 0;
+    terminal_row++;
+  }
+
+  if (terminal_column == VGA_WIDTH) {
+    terminal_column = 0;
+    terminal_row++;
+  }
+  if (terminal_row == VGA_HEIGHT) {
+    terminal_shift_up();
+    terminal_row--;
   }
 }
 
 void terminal_write(const char *data, size_t size) {
-  for (size_t i = 0; i < size; i++)
+  for (size_t i = 0; i < size; i++) {
     terminal_putchar(data[i]);
+  }
 }
 
-void terminal_writestring(const char *data) {
+void terminal_writestring(const char *data, bool input_req) {
   terminal_write(data, strlen(data));
+  if (input_req) {
+    terminal_showcursor();
+    terminal_setcursor(cursor_pos);
+  } else {
+    terminal_hidecursor();
+  }
 }
 
 void kernel_main(void) {
-  /* Initialize terminal interface */
   terminal_initialize();
 
-  /* Newline support is left as an exercise. */
-  terminal_writestring("omg os wut!\n");
+  terminal_writestring("omg os wut!\nline2\nomg more\n", false);
+  terminal_writestring("do stuff\n", true);
 }
